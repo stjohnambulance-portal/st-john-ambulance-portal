@@ -520,4 +520,50 @@ function genericPage(c,p){title(c,p,"Module workspace");c.innerHTML+=panel(p,"Th
 function modal(t,body){$("modalRoot").innerHTML='<div class="modalback" onclick="if(event.target===this)closeModal()"><div class="modal"><div class="modalhead"><h2>'+esc(t)+'</h2><button class="light" onclick="closeModal()">Close</button></div>'+body+'</div></div>'}
 function closeModal(){$("modalRoot").innerHTML=""}
 function filterDummy(){}
-</script></body></html>
+</script>
+
+<!-- Firebase SDK: Truemax Division demo project -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
+  import { getAuth } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
+  import { getFirestore } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
+  import { getStorage } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-storage.js";
+  import { getAnalytics, isSupported } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-analytics.js";
+
+  // Firebase project configuration supplied for St John Ambulance Portal.
+  const firebaseConfig = {
+    apiKey: "AIzaSyDdg-aYU_WI2S_fgsh_BOWGxKrnGOetX34",
+    authDomain: "st-john-ambulance-portal.firebaseapp.com",
+    projectId: "st-john-ambulance-portal",
+    storageBucket: "st-john-ambulance-portal.firebasestorage.app",
+    messagingSenderId: "1084830294309",
+    appId: "1:1084830294309:web:ede3149fe38a7388837acc",
+    measurementId: "G-825872Q059"
+  };
+
+  try {
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const storage = getStorage(app);
+
+    // Expose initialized services for subsequent ERP integration.
+    window.firebaseServices = { app, auth, db, storage };
+    window.dispatchEvent(new Event("firebase-ready"));
+
+    // Analytics is optional and is enabled only where the browser supports it.
+    isSupported().then((supported) => {
+      if (supported) {
+        const analytics = getAnalytics(app);
+        window.firebaseServices.analytics = analytics;
+      }
+    }).catch((error) => console.warn("Firebase Analytics unavailable:", error));
+
+    console.info("Firebase SDK initialized for Truemax Division ERP.");
+  } catch (error) {
+    console.error("Firebase initialization failed:", error);
+    window.dispatchEvent(new CustomEvent("firebase-error", { detail: error }));
+  }
+</script>
+
+</body></html>
