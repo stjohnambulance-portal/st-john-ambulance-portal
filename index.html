@@ -750,7 +750,7 @@ function filterDummy(){}
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
   import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-  import { getFirestore, doc, getDoc, getDocs, collection, updateDoc, setDoc } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, getDocs, collection, updateDoc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
   import { getStorage } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-storage.js";
   import { getAnalytics, isSupported } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
 
@@ -769,54 +769,111 @@ function filterDummy(){}
     const firestore = getFirestore(app);
     const storage = getStorage(app);
 
-    // ===== CLOUD DATA SYNC (portal data -> Firestore collection "portal") =====
-    // Each top-level part of the portal data (patrons, members, vehicles, ...) is saved as its own document.
+    // ===== LIVE CLOUD DATA SYNC (portal data <-> Firestore collection "portal") =====
+    // Each top-level part of the portal data (patrons, members, vehicles, ...) is one Firestore document.
+    // Changes made on any device are uploaded, and changes from other devices arrive live.
     const SYNC_COL = "portal";
-    let syncTimer = null, syncWarned = false;
-    async function pushAll(data) {
-      const out = [];
-      const stamp = Date.now();
-      for (const key of Object.keys(data)) {
-        const val = JSON.parse(JSON.stringify(data[key] === undefined ? null : data[key]));
-        if (Array.isArray(val)) {
-          const parts = []; let cur = [], size = 0;
-          for (const it of val) {
-            const n = JSON.stringify(it).length;
-            if (cur.length && size + n > 700000) { parts.push(cur); cur = []; size = 0; }
-            cur.push(it); size += n;
-          }
-          parts.push(cur);
-          parts.forEach((items, i) => out.push([i ? key + "__p" + (i + 1) : key, { type: "array", items, part: i + 1, parts: parts.length, updatedAt: stamp }]));
-        } else {
-          out.push([key, { type: "value", data: val, updatedAt: stamp }]);
-        }
-      }
-      await Promise.all(out.map(([id, body]) => setDoc(doc(firestore, SYNC_COL, id), body)));
-      return out.length;
+    const LS_KEY = "sja_truemax_division_demo_v1";
+    const lastSynced = {};          // key -> canonical JSON known to be in the cloud
+    let cloudIds = new Set();
+    let syncTimer = null, warned = false, firstSnapshot = true, refreshQueued = false;
+
+    // Stable JSON (sorted keys) so key order never causes false "changes".
+    function canon(v) {
+      if (v === undefined) v = null;
+      if (Array.isArray(v)) return "[" + v.map(canon).join(",") + "]";
+      if (v && typeof v === "object") return "{" + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ":" + canon(v[k])).join(",") + "}";
+      return JSON.stringify(v);
     }
     function reportSyncError(e) {
       console.error("Cloud sync failed:", e);
-      if (!syncWarned) {
-        syncWarned = true;
-        try { toast("Cloud sync failed: " + (e.code || e.message) + ". Check Firestore rules."); } catch (_) {}
-      }
+      if (!warned) { warned = true; try { toast("Cloud sync failed: " + (e.code || e.message) + ". Check Firestore rules."); } catch (_) {} }
     }
-    window.cloudPush = function (data) {
+    function buildDocs(key, val) {
+      const stamp = Date.now();
+      if (!Array.isArray(val)) return [[key, { type: "value", data: val, updatedAt: stamp }]];
+      const parts = []; let cur = [], size = 0;
+      for (const it of val) {
+        const n = JSON.stringify(it).length;
+        if (cur.length && size + n > 700000) { parts.push(cur); cur = []; size = 0; }
+        cur.push(it); size += n;
+      }
+      parts.push(cur);
+      return parts.map((items, i) => [i ? key + "__p" + (i + 1) : key, { type: "array", items, part: i + 1, parts: parts.length, updatedAt: stamp }]);
+    }
+    function cloudToData(docs) {
+      const groups = {};
+      for (const d of docs) { const key = d.id.replace(/__p\d+$/, ""); (groups[key] = groups[key] || []).push(d.x); }
+      const out = {};
+      for (const key of Object.keys(groups)) {
+        const g = groups[key];
+        if (g[0].type === "array") {
+          const need = Math.max(...g.map(x => x.parts || 1));
+          if (g.length < need) continue;                 // other parts still arriving
+          g.sort((a, b) => (a.part || 1) - (b.part || 1));
+          out[key] = g.flatMap(x => x.items || []);
+        } else out[key] = g[0].data;
+      }
+      return out;
+    }
+    async function pushChanged() {
+      if (typeof db === "undefined") return 0;
+      const keys = Object.keys(db).filter(k => canon(db[k]) !== lastSynced[k]);
+      if (!keys.length) return 0;
+      const writes = [], prev = {}, wanted = new Set();
+      for (const key of keys) {
+        const val = JSON.parse(JSON.stringify(db[key] === undefined ? null : db[key]));
+        prev[key] = lastSynced[key]; lastSynced[key] = canon(val);
+        for (const [id, body] of buildDocs(key, val)) { wanted.add(id); writes.push(setDoc(doc(firestore, SYNC_COL, id), body)); }
+        for (const id of cloudIds) if (id.startsWith(key + "__p") && !wanted.has(id)) writes.push(deleteDoc(doc(firestore, SYNC_COL, id)));
+      }
+      try { await Promise.all(writes); }
+      catch (e) { for (const k of keys) { if (prev[k] === undefined) delete lastSynced[k]; else lastSynced[k] = prev[k]; } throw e; }
+      return keys.length;
+    }
+    window.cloudPush = function () {
       clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
-        pushAll(data).then(n => { syncWarned = false; console.info("Cloud sync: " + n + " document(s) saved."); }).catch(reportSyncError);
-      }, 1500);
+        pushChanged().then(n => { if (n) { warned = false; console.info("Cloud sync: " + n + " section(s) saved."); } }).catch(reportSyncError);
+      }, 800);
     };
-    // First upload: if the cloud has no data yet, send what this browser has.
-    (async () => {
+    // Redraw the current page after a remote change, but never while someone is typing or has a form open.
+    function refreshUI(tries) {
+      tries = tries || 0;
       try {
-        const first = await getDoc(doc(firestore, SYNC_COL, "org"));
-        if (!first.exists() && typeof db !== "undefined") {
-          const n = await pushAll(db);
-          console.info("Cloud sync: first upload done (" + n + " documents).");
-        }
-      } catch (e) { reportSyncError(e); }
-    })();
+        if (typeof session === "undefined" || !session) return;
+        const modalRoot = document.getElementById("modalRoot");
+        const content = document.getElementById("content");
+        const ae = document.activeElement;
+        const busy = (modalRoot && modalRoot.innerHTML.trim() !== "") ||
+          (ae && ["INPUT", "TEXTAREA", "SELECT"].includes(ae.tagName) && content && content.contains(ae));
+        if (busy) { if (tries < 20) setTimeout(() => refreshUI(tries + 1), 3000); return; }
+        showPage(currentPage);
+        try { toast("Data updated from another device."); } catch (_) {}
+      } catch (e) { console.warn("Live refresh skipped:", e); }
+    }
+    onSnapshot(collection(firestore, SYNC_COL), snap => {
+      const docs = snap.docs.map(d => ({ id: d.id, x: d.data() }));
+      cloudIds = new Set(docs.map(d => d.id));
+      const cloud = cloudToData(docs);
+      let changed = false, needPush = false;
+      for (const key of Object.keys(cloud)) {
+        const cj = canon(cloud[key]), lj = canon(db[key]), sj = lastSynced[key];
+        if (sj === undefined || (cj !== sj && lj === sj)) {          // cloud is newer: take it
+          if (lj !== cj) { db[key] = JSON.parse(cj); changed = true; }
+          lastSynced[key] = cj;
+        } else if (lj !== sj) { needPush = true; }                  // this device has unsaved changes
+        else { lastSynced[key] = cj; }
+      }
+      for (const key of Object.keys(db)) if (!(key in cloud) && lastSynced[key] === undefined) needPush = true;
+      if (changed) {
+        try { localStorage.setItem(LS_KEY, JSON.stringify(db)); } catch (_) {}
+        if (!firstSnapshot && !refreshQueued) { refreshQueued = true; setTimeout(() => { refreshQueued = false; refreshUI(); }, 300); }
+      }
+      firstSnapshot = false;
+      warned = false;
+      if (needPush) window.cloudPush();
+    }, reportSyncError);
     // ===== END CLOUD DATA SYNC =====
     window.firebaseServices = { app, auth, firestore, storage, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, doc, getDoc, getDocs, collection, updateDoc, EmailAuthProvider, reauthenticateWithCredential, updatePassword };
     window.dispatchEvent(new Event("firebase-ready"));
