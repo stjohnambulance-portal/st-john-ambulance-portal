@@ -504,7 +504,7 @@ function saveOrg(e){e.preventDefault();db.org=Object.fromEntries(new FormData(e.
 function hrPage(c){title(c,"Human Resources","Personnel and volunteer administration.",'<button class="primary" onclick="showPage(\'Members\')">Open Member Register</button>');c.innerHTML+=cards([["Total Members",db.members.length],["Active",db.members.filter(m=>m.status==="Active").length],["Inactive",db.members.filter(m=>m.status!=="Active").length],["Patrons",db.patrons.length]])}
 function ambulancePage(c){title(c,"Ambulance Operations","Operational fleet status and duty coordination.",'<button class="primary" onclick="showPage(\'Events & Duties\')">Create Duty</button>');c.innerHTML+=panel("Available Ambulance Assets",table(["Asset","Registration","Status","Mileage"],db.vehicles.map(v=>'<tr><td>'+esc(v.name)+'</td><td>'+esc(v.registration)+'</td><td>'+status(v.status)+'</td><td>'+v.mileage+'</td></tr>')))}
 function participantsPage(c){title(c,"Participant Registers","Participant lists linked to division events and duties.");c.innerHTML+=panel("Event Participant Registers",table(["Event","Date","Planned Participants","Names Recorded"],db.events.map(e=>'<tr><td>'+esc(e.name)+'</td><td>'+e.date+'</td><td>'+e.participants+'</td><td>'+(e.participantNames?.length||0)+'</td></tr>')))}
-function usersPage(c){title(c,"Users & Roles","Firebase-managed accounts and division role assignments.");c.innerHTML+=panel("Account Administration",'<p>User passwords and account credentials are not stored in this application. Create accounts in Firebase Authentication using the registered email address, then create a matching Firestore document in <code>users/{uid}</code> containing the user name, role, status and any memberId or patronId.</p><ol><li>Open Firebase Console → Authentication → Users → Add user.</li><li>Copy the new user UID.</li><li>Open Firestore → users → create a document with that exact UID.</li><li>Set fields: <code>name</code>, <code>role</code>, <code>status</code> (Active), and optional <code>memberId</code> or <code>patronId</code>.</li></ol><p class="muted">Only authorized administrators should manage roles. Do not store passwords or temporary passwords in Firestore.</p><a href="https://console.firebase.google.com/project/st-john-ambulance-portal/authentication/users" target="_blank" rel="noopener">Open Firebase Authentication</a>')}
+function usersPage(c){title(c,"Users & Roles","Firebase-managed accounts and division role assignments.");c.innerHTML+=panel("Account Administration",'<p>User passwords and account credentials are not stored in this application. Create accounts in Firebase Authentication using the registered email address, then create a matching Firestore document in <code>users/{uid}</code> containing the user name, role, status and any memberId or patronId.</p><ol><li>Open Firebase Console → Authentication → Users → Add user.</li><li>Copy the new user UID.</li><li>Open Firestore → users → create a document with that exact UID.</li><li>Set fields: <code>name</code>, <code>role</code>, <code>status</code> (Active), and optional <code>memberId</code> or <code>patronId</code>.</li></ol><p class="muted">Only authorized administrators should manage roles. Do not store passwords or temporary passwords in Firestore.</p><a href="https://console.firebase.google.com/project/st-jonh/authentication/users" target="_blank" rel="noopener">Open Firebase Authentication</a>')}
 function auditPage(c){title(c,"Audit & Security","Recent demo actions and user access history.");c.innerHTML+=panel("Audit Trail",table(["Date / Time","User","Action","Details"],db.audit.map(a=>'<tr><td>'+esc(a.date)+'</td><td>'+esc(a.user)+'</td><td>'+esc(a.action)+'</td><td>'+esc(a.detail)+'</td></tr>')))}
 function settingsPage(c){title(c,"System Settings","Demonstration data and browser storage controls.");c.innerHTML+=panel("Organisation Details",'<p>Update the organisation name, address, logo and contact details. The logo and name appear on the login page.</p><button class="primary" onclick="orgDetailsPage($(\'content\'))">Update Organisation Details</button>');c.innerHTML+=clearDataPanel();c.innerHTML+=panel("Demo Data Controls",'<p>All fictional demo records are saved in this browser using local storage. This presentation build is not a live multi-user server and does not connect to St John Ambulance production systems.</p><button class="light" onclick="backupData()">Download Full Data Backup (JSON)</button> <button class="danger" onclick="resetDemo()">Reset Demo Data</button><p class="muted">Reset restores the fictional sample division records. Firebase user accounts are managed separately in Firebase Authentication. Download a backup before resetting.</p>')}
 function backupData(){let a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:"application/json"}));a.download="Dandora_ERP_demo_backup.json";a.click()}
@@ -748,20 +748,20 @@ function filterDummy(){}
 
 <!-- Firebase SDK: Truemax Division demo project -->
 <script type="module">
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
-  import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js";
-  import { getFirestore, doc, getDoc, getDocs, collection, updateDoc } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
-  import { getStorage } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-storage.js";
-  import { getAnalytics, isSupported } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-analytics.js";
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+  import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+  import { getFirestore, doc, getDoc, getDocs, collection, updateDoc } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+  import { getStorage } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-storage.js";
+  import { getAnalytics, isSupported } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
 
   const firebaseConfig = {
-    apiKey: "AIzaSyDdg-aYU_WI2S_fgsh_BOWGxKrnGOetX34",
-    authDomain: "st-john-ambulance-portal.firebaseapp.com",
-    projectId: "st-john-ambulance-portal",
-    storageBucket: "st-john-ambulance-portal.firebasestorage.app",
-    messagingSenderId: "1084830294309",
-    appId: "1:1084830294309:web:ede3149fe38a7388837acc",
-    measurementId: "G-825872Q059"
+    apiKey: "AIzaSyATBhTpcyXoALEU761eSn75ebggjH5wssU",
+    authDomain: "st-jonh.firebaseapp.com",
+    projectId: "st-jonh",
+    storageBucket: "st-jonh.firebasestorage.app",
+    messagingSenderId: "127325921035",
+    appId: "1:127325921035:web:dc0be1a7e84fbf406e8c0e",
+    measurementId: "G-4Y3YWCQYEV"
   };
   try {
     const app = initializeApp(firebaseConfig);
