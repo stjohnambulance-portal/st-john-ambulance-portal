@@ -91,7 +91,7 @@ function initialiseTruemaxDemo(){
  db.demoEditionSeeded=true;
 }
 initialiseTruemaxDemo();
-function save(){try{localStorage.setItem("sja_truemax_division_demo_v1",JSON.stringify(db))}catch(e){toast("Browser storage is full. Export reports and avoid large uploads.")}}
+function save(){try{localStorage.setItem("sja_truemax_division_demo_v1",JSON.stringify(db))}catch(e){toast("Browser storage is full. Export reports and avoid large uploads.")};try{if(window.cloudPush)window.cloudPush(db)}catch(e){}}
 let session=null,currentPage="Dashboard";
 function toast(m){$("toastRoot").innerHTML='<div class="toast">'+esc(m)+'</div>';setTimeout(()=>$("toastRoot").innerHTML="",2600)}
 function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
@@ -750,7 +750,7 @@ function filterDummy(){}
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
   import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-  import { getFirestore, doc, getDoc, getDocs, collection, updateDoc } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, getDocs, collection, updateDoc, setDoc } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
   import { getStorage } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-storage.js";
   import { getAnalytics, isSupported } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
 
@@ -768,6 +768,56 @@ function filterDummy(){}
     const auth = getAuth(app);
     const firestore = getFirestore(app);
     const storage = getStorage(app);
+
+    // ===== CLOUD DATA SYNC (portal data -> Firestore collection "portal") =====
+    // Each top-level part of the portal data (patrons, members, vehicles, ...) is saved as its own document.
+    const SYNC_COL = "portal";
+    let syncTimer = null, syncWarned = false;
+    async function pushAll(data) {
+      const out = [];
+      const stamp = Date.now();
+      for (const key of Object.keys(data)) {
+        const val = JSON.parse(JSON.stringify(data[key] === undefined ? null : data[key]));
+        if (Array.isArray(val)) {
+          const parts = []; let cur = [], size = 0;
+          for (const it of val) {
+            const n = JSON.stringify(it).length;
+            if (cur.length && size + n > 700000) { parts.push(cur); cur = []; size = 0; }
+            cur.push(it); size += n;
+          }
+          parts.push(cur);
+          parts.forEach((items, i) => out.push([i ? key + "__p" + (i + 1) : key, { type: "array", items, part: i + 1, parts: parts.length, updatedAt: stamp }]));
+        } else {
+          out.push([key, { type: "value", data: val, updatedAt: stamp }]);
+        }
+      }
+      await Promise.all(out.map(([id, body]) => setDoc(doc(firestore, SYNC_COL, id), body)));
+      return out.length;
+    }
+    function reportSyncError(e) {
+      console.error("Cloud sync failed:", e);
+      if (!syncWarned) {
+        syncWarned = true;
+        try { toast("Cloud sync failed: " + (e.code || e.message) + ". Check Firestore rules."); } catch (_) {}
+      }
+    }
+    window.cloudPush = function (data) {
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => {
+        pushAll(data).then(n => { syncWarned = false; console.info("Cloud sync: " + n + " document(s) saved."); }).catch(reportSyncError);
+      }, 1500);
+    };
+    // First upload: if the cloud has no data yet, send what this browser has.
+    (async () => {
+      try {
+        const first = await getDoc(doc(firestore, SYNC_COL, "org"));
+        if (!first.exists() && typeof db !== "undefined") {
+          const n = await pushAll(db);
+          console.info("Cloud sync: first upload done (" + n + " documents).");
+        }
+      } catch (e) { reportSyncError(e); }
+    })();
+    // ===== END CLOUD DATA SYNC =====
     window.firebaseServices = { app, auth, firestore, storage, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged, doc, getDoc, getDocs, collection, updateDoc, EmailAuthProvider, reauthenticateWithCredential, updatePassword };
     window.dispatchEvent(new Event("firebase-ready"));
     // Restore an existing Firebase session securely after a page refresh.
